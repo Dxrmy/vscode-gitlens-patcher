@@ -76,9 +76,9 @@ Compatibility below was determined by replaying the patcher's exact string/regex
 | Status | GitLens versions | VS Code | Build Node | Notes |
 |---|---|---|---|---|
 | ✅ Works | **v19.0.0 – v19.7.0** | ^1.101 | 22.18 – 24 | Full coverage with the original script. **Recommended: v19.7.0** (or v19.6.1 on Node 22). |
-| 🟢 Probably works | **v17.11.0 – v18.3.0** | ^1.95 – ^1.101 | 22.12 – 22.18 | No edits. `isAccountAccessRequired` doesn't exist until v19, so its skip is harmless. |
-| 🟡 Easy to add | **v17.0.0 – v17.10.2** | ^1.92 – ^1.95 | 22.12 | Needs singular type-name handling + the pre-17.11 `changeSubscription` injection point. |
-| 🟠 Medium to add | **v16.2.1 – v16.3.3** | ^1.82 | 22.12 | Modern layout, but `serverConnection` injection point, `acount.utils` exports, and type names differ. |
+| ✅ Works | **v17.11.0 – v18.3.0** | ^1.95 – ^1.101 | 22.12 – 22.18 | Auto-adapted: string plan-id era; missing `isAccountAccessRequired` skipped harmlessly. |
+| ✅ Works | **v17.0.0 – v17.10.2** | ^1.92 – ^1.95 | 22.12 | Auto-adapted: enum plan-id era (`SubscriptionPlanId.Enterprise`) + pre-17.11 `changeSubscription` anchor. |
+| ✅ Works | **v16.2.1 – v16.3.3** | ^1.82 | 22.12 | Auto-adapted: enum era + v16 `gkFetch` mock layout + `acount.utils` gate neutering. |
 | 🔴 Hard to add | **v14.x – v16.0.x** (also v16.1–v16.2.0) | ^1.82 | 22.x | Old layout (`src/plus/gk/account/subscription.ts`). Needs a separate patcher; redundant with v16.2.1+. |
 | ⛔ Not planned | **v13.x and earlier** | ≤ ^1.78 | — | Different/absent structure and ancient engine. Nothing sensible to patch. |
 
@@ -126,16 +126,18 @@ Same architecture as v17, but more version-specific branches.
 
 ---
 
-## Which versions are worth adding
+## Which versions are supported
 
-| Priority | Versions | Why |
+The **single `patch.mjs`** now auto-detects and handles **everything from v16.2.1 through v19.7.0**:
+
+| Status | Versions | What the patcher does automatically |
 |---|---|---|
-| **High** | 🟡 **v17.0.0 – v17.10.2** | Best ROI. Same layout as modern GitLens; only small edits. Unlocks **VS Code 1.92–1.100**, the one meaningful gap below v19's ^1.101 floor. |
-| **Medium** | 🟠 **v16.2.1 – v16.3.3** | Only worth it if you must support **VS Code 1.82–1.91**. More variant work. |
-| **Free** | 🟢 **v17.11.0 – v18.3.0** | Already works; just add an `if (present)` guard around c3 to make the skip intentional. |
-| **Done** | ✅ **v19.0.0 – v19.7.0** | Ship **v19.7.0** (or **v19.6.1** if building on Node 22). |
+| ✅ | **v19.0.0 – v19.7.0** | Full coverage. Ship **v19.7.0** (or **v19.6.1** on Node 22). |
+| ✅ | **v17.11.0 – v18.3.0** | String plan-id era; missing `isAccountAccessRequired` skipped. |
+| ✅ | **v17.0.0 – v17.10.2** | Enum plan-id era (`SubscriptionPlanId.Enterprise`) + pre-17.11 `changeSubscription` anchor. |
+| ✅ | **v16.2.1 – v16.3.3** | Enum era + v16 `gkFetch` mock layout + `acount.utils` gate neutering. |
 
-In short: if you extend the patcher, do **v17.0–v17.10** first; add **v16.2.1–v16.3.3** only if VS Code 1.82–1.91 support is a hard requirement.
+Auto-detection details: the patcher picks the enum vs string-union plan id by the presence of `PaidSubscriptionPlanIds`; anchors the override on the `changeSubscription(...): void {` signature (identical across all these versions, so it works before and after the `subscription ??=` change); and injects the check-in mock using `globalThis.Response`/`Headers` so it needs no version-specific fetch-import rewriting.
 
 ## Not planned
 
@@ -151,7 +153,7 @@ These are **not planned** — adding them is either pointless or far more work t
 
 - All **258** version-like tags (`^v?\d+\.\d+\.\d+$`) of `gitkraken/vscode-gitlens` were enumerated and probed. For every tag, the six target files were fetched from `raw.githubusercontent.com` and each patcher step (c1–c4, m1–m2, node/browser fetch, `serverConnection` injection point, `acount.utils` exports) was replayed against the real source.
 - Each version's `engines.vscode` and `engines.node` were read from its `package.json` to build the VS Code/Node columns.
-- **Statuses here are from that static source analysis.** A full `pnpm install && pnpm run build` was verified only for the modern **v19.7.0** tree. The 🟢/🟡/🟠 bands are classified by static match (every relevant target present/matching), **not** by a completed build — treat them as "expected to adapt cleanly" and validate with a real build before relying on an older version.
+- **Statuses here are from that static source analysis.** A full `pnpm install && pnpm run build` was verified only for the modern **v19.7.0** tree. The v16.2.1–v18.3.0 bands are classified by static match plus a replay of the patched output against the real source (all steps apply, plan-id era chosen correctly, injection points found, idempotent) — **not** by a completed build — so validate with a real build before relying on an older version.
 
 ## Caveats
 
