@@ -242,29 +242,137 @@ const accountUtilsPaths = [
 	path.join(rootDir, 'src/plus/gk/utils/-webview/acount.utils.ts'),
 	path.join(rootDir, 'src/plus/gk/utils/-webview/account.utils.ts'),
 ];
-const gateFns = ['ensureAccount', 'ensureAccountQuickPick', 'ensureFeatureAccess'];
 
 for (const accountUtilsPath of accountUtilsPaths) {
 	if (!fs.existsSync(accountUtilsPath)) continue;
 	let content = readFile(accountUtilsPath);
 	let changed = false;
-	for (const fn of gateFns) {
+
+	// Account prompts -> always true (GitKraken account gate; GitHub/VS Code auth is untouched)
+	for (const fn of ['ensureAccount', 'ensureAccountQuickPick']) {
 		const re = new RegExp(`(export async function ${fn}\\([^)]*\\)\\s*:\\s*Promise<boolean>\\s*\\{)[\\s\\S]*?\\n\\}`);
 		if (re.test(content)) {
 			content = content.replace(re, '$1\n\treturn true;\n}');
 			changed = true;
 		}
 	}
+
+	// Feature gate -> allow only locally-computable features; deny server-only ones with a clear notice
+	const efaRe = /(export async function ensureFeatureAccess\([^)]*\)\s*:\s*Promise<boolean>\s*\{)[\s\S]*?\n\}/;
+	if (efaRe.test(content)) {
+		content = content.replace(
+			efaRe,
+			`$1
+	const localFeatures = new Set(['graph', 'timeline', 'worktrees']);
+	if (!localFeatures.has(feature)) {
+		void window.showWarningMessage(
+			'GitLens "' + title + '" requires a real GitLens subscription and cannot be unlocked by the offline patcher.',
+			{ modal: true },
+		);
+		return false;
+	}
+	return true;
+}`,
+		);
+		changed = true;
+	}
+
 	if (changed) {
 		writeFile(accountUtilsPath, content);
-		log('OK', `gate helpers neutered in ${path.basename(accountUtilsPath)}`);
+		log('OK', `account/feature gates patched in ${path.basename(accountUtilsPath)}`);
 	} else {
 		log('SKIP', `${path.basename(accountUtilsPath)}: no known gate helpers`);
 	}
 }
 
 // ---------------------------------------------------------------------------
-// 5. Cleanup
+// 5. src/git/gitProviderService.ts
+//    Deny the server-backed Launchpad view in accessCore() (before the forced
+//    paid short-circuit) so it stays disabled instead of showing broken content.
+// ---------------------------------------------------------------------------
+const gitProviderServicePath = path.join(rootDir, 'src/git/gitProviderService.ts');
+if (fs.existsSync(gitProviderServicePath)) {
+	let content = readFile(gitProviderServicePath);
+	const marker = '// server-only feature stays disabled (patcher)';
+	if (content.includes(marker)) {
+		log('SKIP', 'gitProviderService already patched');
+	} else {
+		const anchor =
+			'\t\tconst plan = subscription.plan.effective.id;\n\t\tif (isSubscriptionPaidPlan(plan)) {';
+		if (content.includes(anchor)) {
+			const inject = `\t\t${marker}\n\t\tif (feature === 'launchpad') {\n\t\t\treturn { allowed: false, subscription: { current: subscription } };\n\t\t}\n\n`;
+			content = content.replace(anchor, inject + anchor);
+			writeFile(gitProviderServicePath, content);
+			log('OK', 'Launchpad denied in accessCore()');
+		} else {
+			log('WARN', 'accessCore injection point not found in gitProviderService.ts');
+		}
+	}
+} else {
+	log('WARN', 'src/git/gitProviderService.ts not found');
+}
+
+// ---------------------------------------------------------------------------
+// 6. src/plus/notifications/notificationsController.ts
+//    Force the server-driven Notifications feature off.
+// ---------------------------------------------------------------------------
+const notificationsPath = path.join(rootDir, 'src/plus/notifications/notificationsController.ts');
+if (fs.existsSync(notificationsPath)) {
+	let content = readFile(notificationsPath);
+	const enabledRe = /get enabled\(\): boolean\s*\{\s*return this\._service != null;\s*\}/;
+	if (enabledRe.test(content)) {
+		content = content.replace(enabledRe, 'get enabled(): boolean {\n\t\treturn false;\n\t}');
+		writeFile(notificationsPath, content);
+		log('OK', 'Notifications forced disabled');
+	} else {
+		log('SKIP', 'Notifications enabled getter not found or already disabled');
+	}
+}
+
+// ---------------------------------------------------------------------------
+// 7. package.json  -> detach from the real GitLens gallery identity (no auto-update) + rebrand
+// ---------------------------------------------------------------------------
+const pkgPath = path.join(rootDir, 'package.json');
+if (fs.existsSync(pkgPath)) {
+	let content = readFile(pkgPath);
+	const before = content;
+
+	// Change the marketplace identity eamodio.gitlens -> dxrmy.gitlens so VS Code never
+	// matches it to the real GitLens on the Marketplace and therefore never auto-updates it.
+	content = content.replace(/"publisher":\s*"eamodio"/, '"publisher": "dxrmy"');
+
+	// Author
+	content = content.replace(
+		/"author":\s*\{[^}]*\}/,
+		'"author": {\n\t\t"name": "GitKraken - Dxrmy"\n\t}',
+	);
+
+	// Point URLs at the patcher repo
+	content = content.replace(
+		/https:\/\/github\.com\/gitkraken\/vscode-gitlens\.git/g,
+		'https://github.com/Dxrmy/vscode-gitlens-patcher.git',
+	);
+	content = content.replace(
+		/https:\/\/github\.com\/gitkraken\/vscode-gitlens\/issues/g,
+		'https://github.com/Dxrmy/vscode-gitlens-patcher/issues',
+	);
+	content = content.replace(
+		/"homepage":\s*"https:\/\/gitkraken\.com\/gitlens"/,
+		'"homepage": "https://github.com/Dxrmy/vscode-gitlens-patcher"',
+	);
+
+	if (content !== before) {
+		writeFile(pkgPath, content);
+		log('OK', 'package.json: publisher -> dxrmy, author + URLs rebranded (no auto-update)');
+	} else {
+		log('SKIP', 'package.json identity already patched');
+	}
+} else {
+	log('WARN', 'package.json not found');
+}
+
+// ---------------------------------------------------------------------------
+// 8. Cleanup
 // ---------------------------------------------------------------------------
 for (const file of ['CODE_OF_CONDUCT.md', 'CONTRIBUTING.md', 'BACKERS.md']) {
 	const p = path.join(rootDir, file);
