@@ -38,14 +38,16 @@ One `patch.mjs` auto-adapts across the ✅ rows (detects enum vs string plan-id 
 
 **Unlocked (local — works offline):** Commit Graph (`graph`), Timeline (`timeline`), Worktrees (`worktrees`).
 
-**Kept disabled (server-authoritative — nothing to compute locally):** AI features, Cloud Patches, Drafts, Launchpad, Start Work/Review, Notifications, Organizations/Teams. Attempting one shows: *“GitLens ‘X’ requires a real GitLens subscription and cannot be unlocked by the offline patcher.”* This is deliberate so these don't half-run and error.
+**Unlocked via BYOK/Copilot (works offline with your key/endpoint):** AI features — `explain-changes`, `review-changes`, `review-orient`, `generate-stashMessage`, `generate-changelog`, `generate-create-pullRequest`, `generate-commits`, `generate-commitMessage`, `conflict-resolution`, `generate-searchQuery`. Uses your Copilot subscription, a local Ollama instance, or any OpenAI-compatible endpoint (LM Studio, vLLM, OpenRouter, etc.) — configure in GitLens AI settings.
+
+**Kept disabled (server-authoritative — nothing to compute locally):** Cloud Patches, Drafts, Launchpad, Start Work/Review, Notifications, Organizations/Teams. Attempting one shows: *“GitLens ‘X’ requires a real GitLens subscription and cannot be unlocked by the offline patcher.”* This is deliberate so these don't half-run and error.
 
 **GitHub login works** — it uses VS Code's auth provider, untouched by the patcher. Features that also need GitKraken cloud (Cloud Patches, Launchpad) still won't work.
 
 ## How it works (single pass over a cloned repo)
 - **Subscription** → force `Paid`/Enterprise: `computeSubscriptionState`, `isSubscriptionPaidPlan`, `getCommunitySubscription`, and the `changeSubscription` default are overridden (enum `SubscriptionPlanId.Enterprise` vs `'enterprise'` auto-detected).
 - **Account gates** → `ensureAccount`/`ensureAccountQuickPick` return `true`.
-- **Feature gate** → `ensureFeatureAccess` allows only `graph`/`timeline`/`worktrees`; anything else shows the offline notice and returns `false`.
+- **Feature gate** → `ensureFeatureAccess` allows local features (`graph`/`timeline`/`worktrees`) **and AI features** (all `generate-*`, `explain-*`, `review-*`, `conflict-resolution`); server-only features (Launchpad, Cloud Patches, Drafts, Start Work/Review, Notifications, Orgs) show the offline notice and return `false`.
 - **Server-backed UI** → `accessCore` denies `launchpad`; Notifications is forced off.
 - **Offline check-in** → a mock answers `gitlens/checkin` and `user/reactivate-trial` (via `globalThis.Response`, both old and new `gkFetch` layouts).
 - **Identity** → `package.json` is rebranded: `publisher` `eamodio` → `dxrmy`, author `GitKraken - Dxrmy`, and `repository`/`homepage`/`bugs` → this repo. The extension installs as **`dxrmy.gitlens`**, so VS Code never matches it to the Marketplace GitLens and **won't auto-update over the patch**.

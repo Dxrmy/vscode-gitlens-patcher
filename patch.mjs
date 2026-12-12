@@ -257,21 +257,33 @@ for (const accountUtilsPath of accountUtilsPaths) {
 		}
 	}
 
-	// Feature gate -> allow only locally-computable features; deny server-only ones with a clear notice
+	// Feature gate -> allow locally-computable + AI features; deny server-only ones with a clear notice
 	const efaRe = /(export async function ensureFeatureAccess\([^)]*\)\s*:\s*Promise<boolean>\s*\{)[\s\S]*?\n\}/;
 	if (efaRe.test(content)) {
 		content = content.replace(
 			efaRe,
 			`$1
 	const localFeatures = new Set(['graph', 'timeline', 'worktrees']);
-	if (!localFeatures.has(feature)) {
-		void window.showWarningMessage(
-			'GitLens "' + title + '" requires a real GitLens subscription and cannot be unlocked by the offline patcher.',
-			{ modal: true },
-		);
-		return false;
+	const aiFeatures = new Set([
+		'explain-changes',
+		'review-changes',
+		'review-orient',
+		'generate-stashMessage',
+		'generate-changelog',
+		'generate-create-pullRequest',
+		'generate-commits',
+		'generate-commitMessage',
+		'conflict-resolution',
+		'generate-searchQuery',
+	]);
+	if (localFeatures.has(feature) || aiFeatures.has(feature)) {
+		return true;
 	}
-	return true;
+	void window.showWarningMessage(
+		'GitLens "' + title + '" requires a real GitLens subscription and cannot be unlocked by the offline patcher.',
+		{ modal: true },
+	);
+	return false;
 }`,
 		);
 		changed = true;
